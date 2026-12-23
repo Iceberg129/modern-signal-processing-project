@@ -11,3 +11,14 @@ desktop.ini
 *.m~
 *.autosave
 slprj/
+
+# Local Python environments, runtime caches and reruns
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.~lock.*
+/study/rerun/
+/archive/revision/rerun/
+/archive/revision/smoke/

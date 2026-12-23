@@ -1,0 +1,12 @@
+# Preserve the exported files used in byte-for-byte reproduction checks.
+*.csv -text whitespace=cr-at-eol
+*.mat binary
+*.npz binary
+*.docx binary
+*.pptx binary
+*.pdf binary
+*.png binary
+
+# Matplotlib wraps SVG path commands at a space. Retain its native output.
+**/figures/*.svg -text whitespace=-blank-at-eol linguist-generated=true
+**/data/*.csv linguist-generated=true
