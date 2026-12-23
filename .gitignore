@@ -1,0 +1,13 @@
+# OS / Office temp files
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*.docx
+~$*.pptx
+~$*.xlsx
+
+# MATLAB temp files
+*.asv
+*.m~
+*.autosave
+slprj/
