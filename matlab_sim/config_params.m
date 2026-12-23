@@ -45,15 +45,19 @@ function cfg = config_params()
     cfg.filt.M_adapt = 8;            % 自适应滤波抽头数（学习曲线对比）
     cfg.filt.M_high = 16;            % 高阶抽头数（小样本下对比全秩维纳 vs 降秩多级维纳）
     cfg.filt.N_small_list = [20, 28, 40, 64, 128]; % 小样本长度扫描列表
-    cfg.filt.lms_mu = 0.0012;        % 定步长 LMS 步长
+    % 注：csr=25dB, M=8 时参考通道 R_uu 的 lambda_max ≈ 2324, 2/lambda_max ≈ 8.61e-4, 2/(3*tr(R)) ≈ 2.82e-4
+    % 以下步长严格满足第4章P36/P51收敛稳定界，并经100次蒙特卡洛校准（UAV与Bird均0发散）
+    cfg.filt.sd_mu = 3.5e-4;         % 最陡下降法 SD 步长（满足 0 < mu < 2/lambda_max）
+    cfg.filt.lms_mu = 1.2e-4;        % 定步长 LMS 步长（满足实用均方稳定界）
     cfg.filt.nlms_mu = 0.25;         % 归一化 NLMS 步长
     cfg.filt.nlms_eps = 1e-6;        % 归一化 NLMS 稳定项
     cfg.filt.vss_alpha = 0.97;       % 变步长 VSS-LMS 遗忘因子（PPT 4.4.5节）
-    cfg.filt.vss_gamma = 2.5e-5;     % 变步长 VSS-LMS 误差调节系数
-    cfg.filt.vss_mu_max = 0.0045;    % 变步长上限（保证收敛稳定）
-    cfg.filt.vss_mu_min = 0.0002;    % 变步长下限
-    cfg.filt.leaky_alpha = 0.02;     % 泄漏 LMS 泄漏因子（PPT 4.4.5节）
-    cfg.filt.lp_order = 6;           % 单通道线性预测白化滤波器阶数（PPT 4.6节）
+    cfg.filt.vss_gamma = 5e-7;       % 变步长 VSS-LMS 误差调节系数
+    cfg.filt.vss_mu_max = 2.0e-4;    % 变步长上限（保证收敛稳定）
+    cfg.filt.vss_mu_min = 2.0e-5;    % 变步长下限
+    cfg.filt.leaky_alpha = 1.5;      % 泄漏 LMS 泄漏因子（PPT 4.4.5节，展示正则化偏差折中）
+    cfg.filt.lp_order = 3;           % 单通道线性预测白化滤波器阶数（匹配AR(3)杂波阶数，PPT 4.6节）
+    cfg.filt.lp_order_alt = 6;       % 过阶线性预测对照阶数（供实验2展示过阶目标对消畸变）
     cfg.filt.N_mc_learn = 100;       % 学习曲线集总平均重复次数
 
     % -------------------- 5. 高分辨频率估计参数（第3章） --------------------

@@ -5,8 +5,9 @@ function out = est_source_num(R_hat, N_eff)
 %   MDL(k) = -(M-k) * N * ln( g_k / a_k ) + (k/2)*(2*M - k)*ln(N)
 %   其中 g_k, a_k 分别为后 M-k 个最小特征值的几何平均与算术平均
 % 输入:
-%   R_hat - 样本相关矩阵 (M x M)
-%   N_eff - 有效观测样本数
+%   R_hat - 样本相关矩阵 (M x M)；由一维序列滑窗构造时应保证快拍数 L = N - M + 1 >= M，
+%           否则 R_hat 秩亏产生的零特征值被钳位至 1e-15 会扭曲对数似然项
+%   N_eff - 有效观测快拍数（对滑窗协方差矩阵统一取 N_eff = L = N - M + 1，对应讲义 P147-P148 中的 N）
 % 输出 out 包含:
 %   K_aic, K_mdl - 估计的信号源个数
 %   aic_vals     - k = 0..M-1 的 AIC 代价曲线

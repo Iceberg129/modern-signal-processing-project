@@ -13,7 +13,7 @@ function res = filter_wiener_lms(u_in, d_in, M, method, params)
 %   y      - 滤波器估计输出 d_hat(n) (1 x N)
 %   e      - 估计误差输出 e(n) = d(n) - d_hat(n) (1 x N，干扰对消场景下即为抑制后目标信号)
 %   w      - 最终权向量 (M x 1)
-%   w_hist - 权向量迭代历史 (M x N，迭代类算法有效)
+%   w_hist - 权向量迭代历史 (M x N，迭代类算法统一记录第 n 步更新后的权向量 w(n+1))
 %   mse    - 瞬时平方误差 |e(n)|^2 (1 x N)
 
     if nargin < 5, params = struct(); end
@@ -58,8 +58,8 @@ function res = filter_wiener_lms(u_in, d_in, M, method, params)
             for n = 1:N
                 y(n) = w' * U(:, n);
                 e(n) = d(n) - y(n);
-                w_hist(:, n) = w;
                 w = w + mu * (p_hat - R_hat * w);
+                w_hist(:, n) = w;
             end
 
         case 'lms'

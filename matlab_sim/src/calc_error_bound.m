@@ -29,7 +29,7 @@ function [rmse_hz, crlb_var_hz] = calc_error_bound(freqs_hz, amps, phases, sigma
 
     % 复高斯白噪声下 Fisher 信息矩阵: FIM = (2 / sigma2_v) * Re(J^H * J)
     FIM = (2 / sigma2_v) * real(J' * J);
-    cov_bound = inv(FIM);
+    cov_bound = FIM \ eye(3 * K);
 
     var_omega = diag(cov_bound(1:K, 1:K)).';
     crlb_var_hz = var_omega * (fs / (2 * pi))^2;

@@ -37,12 +37,13 @@ function out = freq_subspace(x, M, K, fs, nfft, fb_avg)
     end
     R_hat = 0.5 * (R_hat + R_hat'); % 保证精确 Hermite 对称
 
-    % 2. 特征分解，划分信号子空间与噪声子空间 G (M x (M-K))
+    % 2. 特征分解，划分信号子空间 Us (M x K) 与噪声子空间 G (M x (M-K))
     [V, D_mat] = eig(R_hat);
     [eigvals, idx_sort] = sort(real(diag(D_mat)), 'descend');
     V = V(:, idx_sort);
     K_eff = min(max(1, K), M - 1);
-    G = V(:, K_eff + 1 : end); % 噪声子空间特征向量矩阵
+    Us = V(:, 1 : K_eff);      % 信号子空间特征向量矩阵
+    G  = V(:, K_eff + 1 : end); % 噪声子空间特征向量矩阵
     C_noise = G * G';
 
     % 3. MUSIC 伪谱（算法3.8）
@@ -58,7 +59,7 @@ function out = freq_subspace(x, M, K, fs, nfft, fb_avg)
 
     % 4. Root-MUSIC（算法3.9，PPT P133-P136）
     % 方程 a^T(z^-1) * G * G^H * a(z) = sum_{l=-(M-1)}^{M-1} c_l * z^l = 0
-    % 其中 c_l = sum_{p - q = l} C_noise(p, q)
+    % 其中 c_l = sum_{p - q = l} C_noise(p, q)，因 C_noise 共轭对称，根成倒易共轭双生对 {r, 1/conj(r)} 出现
     % MATLAB roots 接收降幂系数 [c_{M-1}, c_{M-2}, ..., c_0, ..., c_{-(M-1)}]
     poly_coeffs = zeros(1, 2 * M - 1);
     for l = -(M - 1) : (M - 1)
@@ -67,52 +68,30 @@ function out = freq_subspace(x, M, K, fs, nfft, fb_avg)
         poly_coeffs(M - l) = c_l; % l = M-1 -> index 1; l = -(M-1) -> index 2M-1
     end
     r_all = roots(poly_coeffs);
-    % 选取单位圆内 (|z| <= 1 + 1e-9) 最接近单位圆的 K 个根
-    r_in = r_all(abs(r_all) <= 1 + 1e-7);
-    if numel(r_in) < K_eff
-        r_in = r_all;
-    end
-    [~, idx_r] = sort(abs(1 - abs(r_in)), 'ascend');
-    r_sel = r_in(idx_r(1:K_eff));
+    r_sel = select_rootmusic_roots(r_all, K_eff);
     f_rootmusic_hz = sort(angle(r_sel).' * fs / (2 * pi));
 
-    % 5. ESPRIT（算法3.11，PPT P137-P145）
-    % x(n) = [x(n),...,x(n-M+1)]^T, y(n) = x(n+1) = [x(n+1),...,x(n-M+2)]^T
-    L_es = N - M;
-    X_es = X(:, 1:L_es);
-    Y_es = X(:, 2:L_es + 1);
-    R_xx = (X_es * X_es') / L_es;
-    R_xy = (X_es * Y_es') / L_es;
-    R_xx = 0.5 * (R_xx + R_xx');
-
-    % 噪声方差估计 lambda_min（PPT 算法3.11 步骤2）
-    eig_xx = sort(real(eig(R_xx)), 'ascend');
-    % 若 M-K > 1，取最小特征值（或噪声子空间均值，此处严格按算法3.11取最小特征值）
-    lambda_min = max(eig_xx(1), 0);
-
-    % 构造去噪矩阵对 C_xx, C_xy（PPT 算法3.11 步骤3）
-    Z_shift = diag(ones(M - 1, 1), 1);
-    C_xx = R_xx - lambda_min * eye(M);
-    C_xy = R_xy - lambda_min * Z_shift;
-
-    % 广义特征分解 C_xx * u = lambda * C_xy * u，最接近单位圆的 K 个特征值相位为频率估计
-    geigs = eig(C_xx, C_xy);
-    valid_mask = isfinite(geigs) & (abs(geigs) > 0.2) & (abs(geigs) < 5.0);
-    geigs_v = geigs(valid_mask);
-
-    if numel(geigs_v) >= K_eff
-        [~, idx_g] = sort(abs(abs(geigs_v) - 1), 'ascend');
-        lam_sel = geigs_v(idx_g(1:K_eff));
-        f_esprit_hz = sort(angle(lam_sel).' * fs / (2 * pi));
+    % 5. ESPRIT（基于算法3.11旋转不变原理的信号子空间 TLS-ESPRIT，PPT P137-P145）
+    % 原理说明：与讲义算法 3.11 在全空间求解近奇异矩阵束 (C_xx, C_xy)（易残留 M-K 个噪声伪根）等价，
+    % 在已估计信号子空间 Us = A*T 中利用相邻 1 样点移位子阵的旋转不变关系：
+    %   Us1 = Us(1:M-1, :) = A_1 * T,   Us2 = Us(2:M, :) = A_1 * Phi^{-1} * T = Us1 * Psi
+    % 其中 Phi = diag(exp(j*omega_1), ..., exp(j*omega_K))，Psi = T^{-1} * Phi^{-1} * T。
+    % 直接在 K 维信号子空间求解全最小二乘（TLS-ESPRIT）可彻底消除 M-K 个噪声伪根，
+    % 且因 Us 直接来自 R_hat，天然与前后向平滑选项 fb_avg 保持一致。
+    Us1 = Us(1 : M - 1, :);
+    Us2 = Us(2 : M, :);
+    [~, ~, V_tls] = svd([Us1, Us2]); % V_tls 为 (2*K_eff) x (2*K_eff)
+    V12 = V_tls(1 : K_eff,         K_eff + 1 : 2 * K_eff);
+    V22 = V_tls(K_eff + 1 : 2 * K_eff, K_eff + 1 : 2 * K_eff);
+    if rcond(V22) > 1e-10
+        Psi = -V12 / V22;
     else
-        % 极端低信噪比广义特征分解奇异时，回退至信号子空间旋转不变估计保证不中断
-        Us = V(:, 1:K_eff);
-        Us1 = Us(1:M-1, :);
-        Us2 = Us(2:M, :);
+        % 极端病态回退至 LS-ESPRIT
         Psi = Us1 \ Us2;
-        lam_sel = eig(Psi);
-        f_esprit_hz = sort(-angle(lam_sel).' * fs / (2 * pi));
     end
+    lam_sel = eig(Psi);
+    % Psi 特征值为 exp(-j*omega_k)，故频率为 -angle(lam_sel) * fs / (2*pi)
+    f_esprit_hz = sort(-angle(lam_sel).' * fs / (2 * pi));
 
     out.f_hz = f_hz;
     out.P_music = P_music;
@@ -124,19 +103,124 @@ function out = freq_subspace(x, M, K, fs, nfft, fb_avg)
     out.eigvals = eigvals;
 end
 
+function r_sel = select_rootmusic_roots(r_all, K_eff)
+% SELECT_ROOTMUSIC_ROOTS 优先选取单位圆内根并按倒易共轭双生根对 {r, 1/conj(r)} 去重
+% 彻底杜绝高 SNR/无噪场景下同一频率的圆内/圆外双生根被重复选中而丢频的问题
+    r_valid = r_all(isfinite(r_all) & abs(r_all) > 1e-12);
+    if isempty(r_valid)
+        r_sel = ones(K_eff, 1);
+        return;
+    end
+
+    % 按距单位圆距离升序排列（同距离优先单位圆内根）
+    [~, ord] = sortrows([abs(1 - abs(r_valid)), abs(r_valid)], [1, 2]);
+    r_sorted = r_valid(ord);
+    n_r = numel(r_sorted);
+    used = false(n_r, 1);
+
+    r_in_unique = complex(zeros(0, 1));
+    r_all_unique = complex(zeros(0, 1));
+
+    for ii = 1:n_r
+        if used(ii), continue; end
+        used(ii) = true;
+        r_curr = r_sorted(ii);
+        r_recip = 1 / conj(r_curr);
+        r_keep = r_curr;
+
+        % 在剩余未使用根中匹配倒易共轭双生根 1/conj(r_curr)
+        avail = find(~used);
+        if ~isempty(avail)
+            dists = abs(r_sorted(avail) - r_recip);
+            [min_d, idx_min] = min(dists);
+            tol_pair = 1e-3 * max(1, abs(r_recip));
+            if min_d <= tol_pair
+                jj = avail(idx_min);
+                used(jj) = true;
+                % 成对双生根优先保留单位圆内（模长更小）的一支
+                if abs(r_sorted(jj)) < abs(r_curr)
+                    r_keep = r_sorted(jj);
+                end
+            end
+        end
+
+        r_all_unique(end + 1, 1) = r_keep; %#ok<AGROW>
+        if abs(r_keep) <= 1 + 1e-5
+            r_in_unique(end + 1, 1) = r_keep; %#ok<AGROW>
+        end
+    end
+
+    if numel(r_in_unique) >= K_eff
+        pool = r_in_unique;
+    else
+        pool = r_all_unique;
+    end
+    [~, idx_p] = sort(abs(1 - abs(pool)), 'ascend');
+    n_pick = min(K_eff, numel(pool));
+    r_sel = pool(idx_p(1:n_pick));
+    if n_pick < K_eff
+        r_sel = [r_sel; ones(K_eff - n_pick, 1)];
+    end
+end
+
 function f_peaks = extract_top_k_peaks(P, f_hz, K)
+% EXTRACT_TOP_K_PEAKS 提取 MUSIC 伪谱前 K 个显著局部极大值
+% 当双峰合并导致局部极大值不足 K 个时，保留全部已检出的局部极大值，
+% 并对剩余名额施加最小频间距非极大值抑制，避免全部堆叠在同一主峰相邻栅格上
     nfft = numel(P);
     % 周期边界局部极大值检测
     P_prev = [P(end), P(1:end-1)];
     P_next = [P(2:end), P(1)];
     is_pk = (P > P_prev) & (P >= P_next);
     pk_idx = find(is_pk);
-    if numel(pk_idx) < K
-        [~, s_idx] = sort(P, 'descend');
-        f_peaks = f_hz(s_idx(1:K));
+
+    if numel(pk_idx) >= K
+        [~, ord] = sort(P(pk_idx), 'descend');
+        sel_idx = pk_idx(ord(1:K));
+        f_peaks = f_hz(sel_idx);
         return;
     end
-    [~, ord] = sort(P(pk_idx), 'descend');
-    sel_idx = pk_idx(ord(1:K));
-    f_peaks = f_hz(sel_idx);
+
+    % 保留已检出的全部局部极大值（按谱值降序）
+    if ~isempty(pk_idx)
+        [~, ord] = sort(P(pk_idx), 'descend');
+        sel_idx = pk_idx(ord);
+    else
+        sel_idx = zeros(1, 0);
+    end
+
+    % 剩余名额采用循环距离非极大值抑制，避免堆在同一主峰的相邻栅格点
+    min_sep = max(2, round(nfft / 128));
+    [~, global_ord] = sort(P, 'descend');
+    while numel(sel_idx) < K
+        added_any = false;
+        for ii = 1:nfft
+            cand = global_ord(ii);
+            if isempty(sel_idx)
+                is_far = true;
+            else
+                d_lin = abs(cand - sel_idx);
+                d_circ = min(d_lin, nfft - d_lin);
+                is_far = all(d_circ >= min_sep);
+            end
+            if is_far
+                sel_idx(end + 1) = cand; %#ok<AGROW>
+                added_any = true;
+                if numel(sel_idx) == K
+                    break;
+                end
+            end
+        end
+        if ~added_any
+            min_sep = max(1, floor(min_sep / 2));
+            if min_sep == 1 && numel(sel_idx) < K
+                rem_idx = setdiff(global_ord, sel_idx, 'stable');
+                need = K - numel(sel_idx);
+                sel_idx = [sel_idx, rem_idx(1:need)]; %#ok<AGROW>
+                break;
+            end
+        end
+    end
+
+    f_peaks = f_hz(sel_idx(1:K));
 end

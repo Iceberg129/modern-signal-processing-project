@@ -22,14 +22,20 @@ function res = filter_mwf(varargin)
             u_in = varargin{2}(:).';
             d_in = varargin{3}(:).';
             M = varargin{4};
+            N = numel(d_in);
+            idx_v = M:N;
+            L = numel(idx_v);
+            if L < 1
+                error('观测长度 N=%d 小于滤波器抽头数 M=%d。', N, M);
+            end
             if numel(varargin) >= 5 && ~isempty(varargin{5})
                 D = varargin{5};
             else
                 D = M;
             end
-            D = min(max(1, D), M);
+            % 小样本秩亏保护：L 个快拍张成子空间维数至多为 min(M, L)，防止 D > L 放大舍入噪声
+            D = min(max(1, D), min(M, L));
 
-            N = numel(d_in);
             % 构造输入向量矩阵 U_full (M x N)
             U_full = zeros(M, N);
             for k = 1:M
@@ -37,8 +43,6 @@ function res = filter_mwf(varargin)
             end
 
             % 取有效满抽头样本区间 n = M..N 进行统计量估计（与常规样本维纳同口径）
-            idx_v = M:N;
-            L = numel(idx_v);
             U_curr = U_full(:, idx_v);
             d_curr = d_in(idx_v);
 
@@ -51,24 +55,50 @@ function res = filter_mwf(varargin)
             d_full_cell = cell(D, 1);
             U_full_curr = U_full;
 
+            D_eff = D;
             for m = 1:D
                 p_prev = (U_curr * d_curr') / L; % 互相关向量估计 p_{m-1}
                 delta(m) = norm(p_prev, 2);
-                if delta(m) < 1e-14
-                    % 若残余互相关已归零，提前终止分解
-                    D = max(1, m - 1);
-                    delta = delta(1:D);
-                    sigma2_dm = sigma2_dm(1:D);
+                if m == 1 && delta(1) < 1e-14
+                    % 首级零互相关退化保护：优雅返回零权向量，避免空单元访问崩溃
+                    res.d_hat0 = zeros(1, N);
+                    res.e0 = d_in;
+                    res.w_stage = zeros(0, 1);
+                    res.delta = zeros(0, 1);
+                    res.xi = zeros(0, 1);
+                    res.J_min = mean(abs(d_in(idx_v)).^2);
+                    res.D_eff = 0;
+                    res.w_equiv = zeros(M, 1);
+                    return;
+                end
+                if m > 1 && delta(m) < 1e-10 * delta(1)
+                    % 相对门限早停：残余互相关已归零或进入舍入噪声区
+                    D_eff = m - 1;
                     break;
                 end
                 h_m = p_prev / delta(m);
-                h_cell{m} = h_m;
-
-                % 投影得到第 m 级标量信号 d_m(n) = h_m^H * u_{m-1}(n)
                 d_m = h_m' * U_curr;
+                sigma2_dm(m) = real(d_m * d_m') / L;
+                if m == 1 && sigma2_dm(1) < 1e-14
+                    res.d_hat0 = zeros(1, N);
+                    res.e0 = d_in;
+                    res.w_stage = zeros(0, 1);
+                    res.delta = zeros(0, 1);
+                    res.xi = zeros(0, 1);
+                    res.J_min = mean(abs(d_in(idx_v)).^2);
+                    res.D_eff = 0;
+                    res.w_equiv = zeros(M, 1);
+                    return;
+                end
+                if m > 1 && sigma2_dm(m) < 1e-10 * sigma2_dm(1)
+                    % 相对能量早停：防止秩亏方向进入后向递推导致权值爆炸
+                    D_eff = m - 1;
+                    break;
+                end
+
+                h_cell{m} = h_m;
                 d_cell{m} = d_m;
                 d_full_cell{m} = h_m' * U_full_curr;
-                sigma2_dm(m) = real(d_m * d_m') / L;
 
                 % 若还未到达最后一级，构造正交阻塞矩阵 B_m (满足 B_m * h_m = 0)
                 if m < D && size(U_curr, 1) > 1
@@ -80,18 +110,23 @@ function res = filter_mwf(varargin)
                 end
             end
 
+            D = D_eff;
+            delta = delta(1:D);
+            sigma2_dm = sigma2_dm(1:D);
+
             % ---- 步骤 2: 后向递推计算各级标量权值与估计误差（算法4.3） ----
             xi = zeros(D, 1);
             w_stage = zeros(D, 1);
+            xi_floor = max(1e-14, 1e-12 * sigma2_dm(1));
 
             % 第 D 级初始化
-            xi(D) = max(sigma2_dm(D), 1e-14);
+            xi(D) = max(sigma2_dm(D), xi_floor);
             w_stage(D) = delta(D) / xi(D);
             e_next_full = d_full_cell{D};
 
             % m = D-1 递推回 1
             for m = (D - 1):-1:1
-                xi(m) = max(sigma2_dm(m) - conj(w_stage(m + 1)) * delta(m + 1), 1e-14);
+                xi(m) = max(sigma2_dm(m) - conj(w_stage(m + 1)) * delta(m + 1), xi_floor);
                 w_stage(m) = delta(m) / xi(m);
                 e_next_full = d_full_cell{m} - conj(w_stage(m + 1)) * e_next_full;
             end
@@ -131,18 +166,40 @@ function res = filter_mwf(varargin)
             h_cell = cell(D, 1);
             B_cell = cell(D, 1);
 
+            D_eff = D;
             for m = 1:D
                 delta(m) = norm(p_curr, 2);
-                if delta(m) < 1e-14
-                    D = max(1, m - 1);
-                    delta = delta(1:D);
-                    sigma2_dm = sigma2_dm(1:D);
+                if m == 1 && delta(1) < 1e-14
+                    % 首级零互相关退化保护
+                    res.w_stage = zeros(0, 1);
+                    res.delta = zeros(0, 1);
+                    res.xi = zeros(0, 1);
+                    res.J_min = real(sigma2_d0);
+                    res.D_eff = 0;
+                    res.w_equiv = zeros(M, 1);
+                    return;
+                end
+                if m > 1 && delta(m) < 1e-10 * delta(1)
+                    D_eff = m - 1;
                     break;
                 end
                 h_m = p_curr / delta(m);
-                h_cell{m} = h_m;
                 sigma2_dm(m) = real(h_m' * R_curr * h_m);
+                if m == 1 && sigma2_dm(1) < 1e-14
+                    res.w_stage = zeros(0, 1);
+                    res.delta = zeros(0, 1);
+                    res.xi = zeros(0, 1);
+                    res.J_min = real(sigma2_d0);
+                    res.D_eff = 0;
+                    res.w_equiv = zeros(M, 1);
+                    return;
+                end
+                if m > 1 && sigma2_dm(m) < 1e-10 * sigma2_dm(1)
+                    D_eff = m - 1;
+                    break;
+                end
 
+                h_cell{m} = h_m;
                 if m < D && size(R_curr, 1) > 1
                     B_m = null(h_m')';
                     B_cell{m} = B_m;
@@ -151,12 +208,17 @@ function res = filter_mwf(varargin)
                 end
             end
 
+            D = D_eff;
+            delta = delta(1:D);
+            sigma2_dm = sigma2_dm(1:D);
+
             xi = zeros(D, 1);
             w_stage = zeros(D, 1);
-            xi(D) = max(sigma2_dm(D), 1e-14);
+            xi_floor = max(1e-14, 1e-12 * sigma2_dm(1));
+            xi(D) = max(sigma2_dm(D), xi_floor);
             w_stage(D) = delta(D) / xi(D);
             for m = (D - 1):-1:1
-                xi(m) = max(sigma2_dm(m) - conj(w_stage(m + 1)) * delta(m + 1), 1e-14);
+                xi(m) = max(sigma2_dm(m) - conj(w_stage(m + 1)) * delta(m + 1), xi_floor);
                 w_stage(m) = delta(m) / xi(m);
             end
 
