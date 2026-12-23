@@ -2,7 +2,7 @@
 
 重庆大学《现代信号处理》课程设计
 
-**[阅读报告 PDF](study/report/现代信号处理课程设计报告_信号增强与高分辨特征提取.pdf)** · [下载 Word](study/report/现代信号处理课程设计报告_信号增强与高分辨特征提取.docx) · [六组插图](study/figures/) · [实验与复现说明](study/README.md)
+**[阅读报告 PDF](study/report/现代信号处理课程设计报告_信号增强与高分辨特征提取.pdf)** · [下载 Word](study/report/现代信号处理课程设计报告_信号增强与高分辨特征提取.docx) · [课程汇报 PPTX](study/现代信号处理课程设计汇报_信号增强与高分辨特征提取.pptx) · [六组插图](study/figures/) · [实验与复现说明](study/README.md)
 
 当地物杂波功率比目标高 25 dB 时，短时间内还能分清相距 11 Hz 的两条旋翼边带吗？本项目用双通道仿真回波检验这一问题。接收机先用四级多级维纳滤波器（MWF）对消相关杂波，再从残差中逐条寻找谱线，联合估计频率与复幅度。区分无人机与飞鸟时，接收机直接统计远端边带能量。
 
@@ -39,8 +39,9 @@ python reproduce.py --compare
 | 位置 | 内容 |
 | --- | --- |
 | [正式报告](study/report/) · [正文源稿](study/manuscript.txt) | 可编辑 Word、含矢量图的 PDF、公式和表格源稿 |
+| [课程汇报](study/现代信号处理课程设计汇报_信号增强与高分辨特征提取.pptx) | 14 页幻灯片，含 6 组实验图、3 张可编辑表格和逐页演讲备注 |
 | [核心算法](study/radar.py) · [实验设计](study/experiments.py) · [复现入口](study/reproduce.py) | 信号生成、接收机处理、频率估计、分类及批量实验 |
 | [实验数据](study/data/) · [制图脚本](study/figures.py) · [插图](study/figures/) | 逐帧数组、统计表、PDF、SVG 和 600 dpi PNG |
 | [跨语言核验](study/verify_short_window.m) | 用 MATLAB 或 GNU Octave 独立核对短窗估计，已在 GNU Octave 中验证 |
 | [课程资料](materials/) | 四章讲义和 Word 排版模板 |
-| [历史实验](archive/) | 早期 MATLAB 工程、实验复核记录及对应报告 |
+| [历史实验](archive/) | 初版报告与汇报、MATLAB 工程和实验复核记录 |
